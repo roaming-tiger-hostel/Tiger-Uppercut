@@ -7,11 +7,13 @@ Rails.application.routes.draw do
   # 로그인 (magic link 기본)
   get  "sign_in", to: "sessions#new"
   post "sign_in", to: "sessions#create"
-  get  "sign_in/:token", to: "sessions#show", as: :signin_token
 
-  # 비밀번호 로그인 (선택)
+  # 비밀번호 로그인 (선택) - :token 라우트보다 먼저 정의
   get  "sign_in/password", to: "sessions#password_new", as: :password_sign_in
   post "sign_in/password", to: "sessions#password_create"
+
+  # Magic link 토큰 처리
+  get  "sign_in/:token", to: "sessions#show", as: :signin_token
 
   # 로그아웃
   delete "sign_out", to: "sessions#destroy"

@@ -24,7 +24,7 @@ module Authentication
   end
 
   def resume_session
-    session_record = Session.find_by(id: cookies.signed[:session_id])
+    session_record = Session.includes(:user).find_by(id: cookies.signed[:session_id])
 
     if session_record&.active?
       Current.session = session_record
@@ -54,7 +54,8 @@ module Authentication
       cookies.signed.permanent[:session_id] = {
         value: session_record.id,
         httponly: true,
-        same_site: :lax
+        same_site: :lax,
+        secure: Rails.env.production?
       }
     end
   end
