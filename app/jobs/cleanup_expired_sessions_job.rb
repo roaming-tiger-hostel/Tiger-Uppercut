@@ -1,4 +1,3 @@
-# app/jobs/cleanup_expired_sessions_job.rb
 class CleanupExpiredSessionsJob < ApplicationJob
   queue_as :default
 
