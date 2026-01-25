@@ -1,39 +1,14 @@
-# config/routes.rb
 Rails.application.routes.draw do
-  # 회원가입
-  get  "sign_up", to: "registrations#new"
-  post "sign_up", to: "registrations#create"
+  # Define your application routes per the DSL in https://guides.rubyonrails.org/routing.html
 
-  # 로그인 (magic link 기본)
-  get  "sign_in", to: "sessions#new"
-  post "sign_in", to: "sessions#create"
-
-  # 비밀번호 로그인 (선택) - :token 라우트보다 먼저 정의
-  get  "sign_in/password", to: "sessions#password_new", as: :password_sign_in
-  post "sign_in/password", to: "sessions#password_create"
-
-  # Magic link 토큰 처리
-  get  "sign_in/:token", to: "sessions#show", as: :signin_token
-
-  # 로그아웃
-  delete "sign_out", to: "sessions#destroy"
-
-  # 비밀번호 설정 (로그인 상태)
-  get  "password/new", to: "passwords#new", as: :new_password
-  post "password", to: "passwords#create"
-
-  # 비밀번호 리셋 (비로그인 상태)
-  get   "password/reset", to: "passwords#reset_new", as: :password_reset
-  post  "password/reset", to: "passwords#reset_create"
-  get   "password/reset/:token", to: "passwords#reset_edit", as: :password_reset_token
-  patch "password/reset/:token", to: "passwords#reset_update"
-
-  # 호텔 (Phase 2 예정, 현재 placeholder)
-  resources :hotels, only: [ :index ]
-
-  # Root path
-  root "sessions#new"
-
-  # Health check
+  # Reveal health status on /up that returns 200 if the app boots with no exceptions, otherwise 500.
+  # Can be used by load balancers and uptime monitors to verify that the app is live.
   get "up" => "rails/health#show", as: :rails_health_check
+
+  # Render dynamic PWA files from app/views/pwa/* (remember to link manifest in application.html.erb)
+  # get "manifest" => "rails/pwa#manifest", as: :pwa_manifest
+  # get "service-worker" => "rails/pwa#service_worker", as: :pwa_service_worker
+
+  # Defines the root path route ("/")
+  # root "posts#index"
 end

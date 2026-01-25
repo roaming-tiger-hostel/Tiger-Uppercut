@@ -1,28 +1,23 @@
-# Phase 5: Bookings Advanced (예약 고급)
+# Phase 5: Bookings Advanced (예약 고급) - 5 Steps
 
-## 1. 개요
+> 각 step 완료 후 git commit하여 진행 상황 추적
+> 의존성: Phase 4 (예약 기본) - `bookings` 테이블 필요
 
-### 1.1 목표
-침대 교환, 예약 병합/분할, 자동 침대 최적화 기능 구현.
+## Step 5.1: Database Schema
+**Branch**: `feat/phase-5-step-1-db`
 
-### 1.2 의존성
-- Phase 4 (예약 기본) - `bookings` 테이블 필요
+### 작업 내용
+- [ ] `bookings` 테이블에 고급 필드 추가 (notification, AI 분석)
+- [ ] `booking_merge_groups` 테이블 마이그레이션
+- [ ] `booking_merge_links` 테이블 마이그레이션
+- [ ] `bed_optimization_settings` 테이블 마이그레이션
 
-### 1.3 예상 작업량
-- 모델: 3개 (BookingMergeGroup, BookingMergeLink, BedOptimizationSetting)
-- 서비스: 4개 (SwapService, MergeService, SplitService, OptimizationService)
-- 컨트롤러: 1개 (Bookings::AdvancedController)
-- 마이그레이션: 4개
+### 생성할 마이그레이션
 
----
-
-## 2. 데이터 모델
-
-### 2.1 bookings 테이블 확장
-
+#### 1. bookings 테이블 확장
 ```ruby
 # db/migrate/xxx_add_advanced_fields_to_bookings.rb
-class AddAdvancedFieldsToBookings < ActiveRecord::Migration[7.1]
+class AddAdvancedFieldsToBookings < ActiveRecord::Migration[8.0]
   def change
     add_column :bookings, :notification_sent_at, :datetime
     add_column :bookings, :ai_analysis, :json
@@ -33,15 +28,14 @@ class AddAdvancedFieldsToBookings < ActiveRecord::Migration[7.1]
 end
 ```
 
-### 2.2 booking_merge_groups 테이블
-
+#### 2. booking_merge_groups 테이블
 ```ruby
 # db/migrate/xxx_create_booking_merge_groups.rb
-class CreateBookingMergeGroups < ActiveRecord::Migration[7.1]
+class CreateBookingMergeGroups < ActiveRecord::Migration[8.0]
   def change
     create_table :booking_merge_groups do |t|
       t.references :hotel, null: false, foreign_key: true, type: :uuid
-      t.integer :reason, null: false, default: 0  # enum
+      t.integer :reason, null: false, default: 0  # enum: same_guest, extend_stay
       t.references :created_by, null: false, foreign_key: { to_table: :users }
 
       t.timestamps
@@ -50,11 +44,10 @@ class CreateBookingMergeGroups < ActiveRecord::Migration[7.1]
 end
 ```
 
-### 2.3 booking_merge_links 테이블
-
+#### 3. booking_merge_links 테이블
 ```ruby
 # db/migrate/xxx_create_booking_merge_links.rb
-class CreateBookingMergeLinks < ActiveRecord::Migration[7.1]
+class CreateBookingMergeLinks < ActiveRecord::Migration[8.0]
   def change
     create_table :booking_merge_links do |t|
       t.references :merge_group, null: false, foreign_key: { to_table: :booking_merge_groups }
@@ -65,16 +58,15 @@ class CreateBookingMergeLinks < ActiveRecord::Migration[7.1]
     end
 
     add_index :booking_merge_links, [:merge_group_id, :position], unique: true
-    add_index :booking_merge_links, :booking_id, unique: true
+    add_index :booking_merge_links, :booking_id, unique: true  # 하나의 예약은 하나의 그룹에만
   end
 end
 ```
 
-### 2.4 bed_optimization_settings 테이블
-
+#### 4. bed_optimization_settings 테이블
 ```ruby
 # db/migrate/xxx_create_bed_optimization_settings.rb
-class CreateBedOptimizationSettings < ActiveRecord::Migration[7.1]
+class CreateBedOptimizationSettings < ActiveRecord::Migration[8.0]
   def change
     create_table :bed_optimization_settings, id: false do |t|
       t.references :hotel, null: false, foreign_key: true, type: :uuid, primary_key: true
@@ -90,12 +82,29 @@ class CreateBedOptimizationSettings < ActiveRecord::Migration[7.1]
 end
 ```
 
+### 완료 기준
+```bash
+rails db:migrate
+rails db:migrate:status  # 모든 마이그레이션 up 확인
+```
+
+### Commit Message
+```
+feat: add booking merge groups and optimization settings tables
+```
+
 ---
 
-## 3. Model 구현
+## Step 5.2: Models (병합/최적화)
+**Branch**: `feat/phase-5-step-2-models`
 
-### 3.1 BookingMergeGroup Model
+### 작업 내용
+- [ ] BookingMergeGroup 모델 구현
+- [ ] BookingMergeLink 모델 구현
+- [ ] BedOptimizationSetting 모델 구현
+- [ ] Booking 모델 확장 (병합, 게스트 가치 등)
 
+### BookingMergeGroup 모델
 ```ruby
 # app/models/booking_merge_group.rb
 class BookingMergeGroup < ApplicationRecord
@@ -137,16 +146,12 @@ class BookingMergeGroup < ApplicationRecord
 
   def all_bookings_same_bed
     return if bookings.empty?
-
     bed_ids = bookings.map(&:bed_id).uniq
-    if bed_ids.size > 1
-      errors.add(:base, "모든 예약이 같은 침대여야 합니다")
-    end
+    errors.add(:base, "모든 예약이 같은 침대여야 합니다") if bed_ids.size > 1
   end
 
   def bookings_are_consecutive
     return if bookings.size < 2
-
     sorted = bookings.sort_by(&:check_in_date)
     sorted.each_cons(2) do |prev_booking, next_booking|
       unless prev_booking.check_out_date == next_booking.check_in_date
@@ -157,15 +162,12 @@ class BookingMergeGroup < ApplicationRecord
   end
 
   def minimum_two_bookings
-    if bookings.size < 2
-      errors.add(:base, "최소 2개의 예약이 필요합니다")
-    end
+    errors.add(:base, "최소 2개의 예약이 필요합니다") if bookings.size < 2
   end
 end
 ```
 
-### 3.2 BookingMergeLink Model
-
+### BookingMergeLink 모델
 ```ruby
 # app/models/booking_merge_link.rb
 class BookingMergeLink < ApplicationRecord
@@ -177,8 +179,7 @@ class BookingMergeLink < ApplicationRecord
 end
 ```
 
-### 3.3 BedOptimizationSetting Model
-
+### BedOptimizationSetting 모델
 ```ruby
 # app/models/bed_optimization_setting.rb
 class BedOptimizationSetting < ApplicationRecord
@@ -195,8 +196,7 @@ class BedOptimizationSetting < ApplicationRecord
 end
 ```
 
-### 3.4 Booking Model 확장
-
+### Booking 모델 확장
 ```ruby
 # app/models/booking.rb 에 추가
 class Booking < ApplicationRecord
@@ -248,12 +248,33 @@ class Booking < ApplicationRecord
 end
 ```
 
+### 완료 기준
+```bash
+rails console
+> group = BookingMergeGroup.new(hotel: Hotel.first, reason: :same_guest, created_by: User.first)
+> group.valid?  # false (최소 2개 예약 필요)
+
+> setting = BedOptimizationSetting.for_hotel(Hotel.first)
+> setting.cutoff_hour  # => 14
+```
+
+### Commit Message
+```
+feat: implement merge group and optimization setting models
+```
+
 ---
 
-## 4. 서비스 구현
+## Step 5.3: Services (Swap/Merge/Split/Optimize)
+**Branch**: `feat/phase-5-step-3-services`
 
-### 4.1 침대 교환 서비스 (SwapService)
+### 작업 내용
+- [ ] SwapService 구현 (침대 교환)
+- [ ] MergeService 구현 (예약 병합)
+- [ ] SplitService 구현 (예약 분할)
+- [ ] OptimizationService 구현 (자동 최적화)
 
+### SwapService (침대 교환)
 ```ruby
 # app/services/bookings/swap_service.rb
 module Bookings
@@ -271,10 +292,10 @@ module Bookings
       ActiveRecord::Base.transaction do
         original_bed = @source.bed_id
 
-        # 소스 → 타겟의 침대로
+        # 소스 -> 타겟의 침대로
         @source.update!(bed_id: @targets.first.bed_id)
 
-        # 타겟들 → 소스의 원래 침대로
+        # 타겟들 -> 소스의 원래 침대로
         @targets.each { |t| t.update!(bed_id: original_bed) }
       end
 
@@ -322,8 +343,7 @@ module Bookings
 end
 ```
 
-### 4.2 예약 병합 서비스 (MergeService)
-
+### MergeService (예약 병합)
 ```ruby
 # app/services/bookings/merge_service.rb
 module Bookings
@@ -376,9 +396,7 @@ module Bookings
       raise ValidationError, "침대가 배정되지 않은 예약은 병합할 수 없습니다" if bed_ids.include?(nil)
 
       # 이미 병합된 예약이 있는지
-      if @bookings.any?(&:merged?)
-        raise ValidationError, "이미 병합된 예약이 포함되어 있습니다"
-      end
+      raise ValidationError, "이미 병합된 예약이 포함되어 있습니다" if @bookings.any?(&:merged?)
 
       # 연속성 확인
       sorted = @bookings.sort_by(&:check_in_date)
@@ -394,8 +412,7 @@ module Bookings
 end
 ```
 
-### 4.3 예약 분할 서비스 (SplitService)
-
+### SplitService (예약 분할)
 ```ruby
 # app/services/bookings/split_service.rb
 module Bookings
@@ -460,9 +477,7 @@ module Bookings
         raise ValidationError, "분할 날짜는 체크인과 체크아웃 사이여야 합니다"
       end
 
-      if @booking.merged?
-        raise ValidationError, "병합된 예약은 분할할 수 없습니다 (먼저 병합 해제 필요)"
-      end
+      raise ValidationError, "병합된 예약은 분할할 수 없습니다 (먼저 병합 해제 필요)" if @booking.merged?
     end
 
     class ValidationError < StandardError; end
@@ -470,8 +485,7 @@ module Bookings
 end
 ```
 
-### 4.4 자동 최적화 서비스 (OptimizationService)
-
+### OptimizationService (자동 최적화)
 ```ruby
 # app/services/bookings/optimization_service.rb
 module Bookings
@@ -494,9 +508,7 @@ module Bookings
 
       optimized_assignments = run_greedy_algorithm(bookings, beds)
 
-      unless @dry_run
-        apply_changes(optimized_assignments)
-      end
+      apply_changes(optimized_assignments) unless @dry_run
 
       Result.new(
         success?: true,
@@ -529,7 +541,6 @@ module Bookings
       bed_schedules = Hash.new { |h, k| h[k] = [] }
 
       sorted_bookings.each do |booking|
-        # 가용한 침대 중 점수 높은 순으로 시도
         available_beds = beds.select do |bed|
           gender_compatible?(booking.gender, bed.room.gender) &&
             !overlaps_schedule?(bed_schedules[bed.id], booking)
@@ -541,7 +552,6 @@ module Bookings
           assignments[booking.id] = best_bed.id
           bed_schedules[best_bed.id] << [booking.check_in_date, booking.check_out_date]
         else
-          # 가용 침대 없음 - 현재 배정 유지
           assignments[booking.id] = booking.bed_id
         end
       end
@@ -581,7 +591,7 @@ module Bookings
     end
 
     def calculate_stats(bookings, assignments)
-      original_score = bookings.sum { |b| b.guest_value * b.bed.score }
+      original_score = bookings.sum { |b| b.guest_value * (b.bed&.score || 0) }
       optimized_score = bookings.sum do |b|
         new_bed = Bed.find(assignments[b.id])
         b.guest_value * new_bed.score
@@ -592,204 +602,39 @@ module Bookings
         changes_made: @changes.size,
         original_score: original_score,
         optimized_score: optimized_score,
-        improvement: ((optimized_score - original_score).to_f / original_score * 100).round(2)
+        improvement: original_score > 0 ? ((optimized_score - original_score).to_f / original_score * 100).round(2) : 0
       }
     end
   end
 end
 ```
 
----
-
-## 5. API 엔드포인트
-
-### 5.1 침대 교환
-
-#### POST /bookings/swap
-두 예약의 침대 교환
-
-**Request Body**:
-```json
-{
-  "source_booking_id": 1,
-  "target_booking_ids": [2]
-}
+### 완료 기준
+```bash
+rails console
+> b1 = Booking.find(1)  # check_out: 2026-01-23
+> b2 = Booking.find(2)  # check_in: 2026-01-23, same bed
+> result = Bookings::MergeService.new(bookings: [b1, b2], reason: :same_guest, created_by: User.first).call
+> result.success?  # => true
+> b1.reload.merged?  # => true
 ```
 
-**Success Response (200)**:
-```json
-{
-  "success": true,
-  "swapped_bookings": [
-    { "id": 1, "bed_id": 5, "bed_name": "302A" },
-    { "id": 2, "bed_id": 3, "bed_name": "301A" }
-  ]
-}
+### Commit Message
 ```
-
-**Error Response (422)**:
-```json
-{
-  "success": false,
-  "error": "성별이 호환되지 않는 침대로 교환할 수 없습니다"
-}
+feat: implement swap, merge, split, and optimization services
 ```
 
 ---
 
-### 5.2 예약 병합
+## Step 5.4: Controllers & API
+**Branch**: `feat/phase-5-step-4-controllers`
 
-#### POST /bookings/merge
-연속 예약 병합
+### 작업 내용
+- [ ] Bookings::AdvancedController 구현
+- [ ] Settings::BedOptimizationController 구현
+- [ ] 라우팅 설정
 
-**Request Body**:
-```json
-{
-  "booking_ids": [1, 2, 3],
-  "reason": "same_guest"
-}
-```
-
-**Success Response (201)**:
-```json
-{
-  "success": true,
-  "merge_group": {
-    "id": 1,
-    "reason": "same_guest",
-    "bookings": [
-      { "id": 1, "check_in_date": "2026-01-20", "check_out_date": "2026-01-23" },
-      { "id": 2, "check_in_date": "2026-01-23", "check_out_date": "2026-01-26" },
-      { "id": 3, "check_in_date": "2026-01-26", "check_out_date": "2026-01-28" }
-    ],
-    "total_nights": 8,
-    "total_price": 240000
-  }
-}
-```
-
----
-
-#### DELETE /bookings/merge/:group_id
-병합 해제
-
-**Success Response (200)**:
-```json
-{
-  "success": true,
-  "unmerged_booking_ids": [1, 2, 3]
-}
-```
-
----
-
-### 5.3 예약 분할
-
-#### POST /bookings/:id/split
-예약 분할
-
-**Request Body**:
-```json
-{
-  "split_date": "2026-01-25"
-}
-```
-
-**Success Response (201)**:
-```json
-{
-  "success": true,
-  "original_booking": {
-    "id": 1,
-    "check_in_date": "2026-01-20",
-    "check_out_date": "2026-01-25",
-    "total_price": 150000
-  },
-  "new_booking": {
-    "id": 10,
-    "check_in_date": "2026-01-25",
-    "check_out_date": "2026-01-28",
-    "total_price": 90000
-  }
-}
-```
-
----
-
-### 5.4 자동 최적화
-
-#### POST /bookings/optimize
-자동 침대 최적화 실행
-
-**Request Body**:
-```json
-{
-  "start_date": "2026-01-20",
-  "end_date": "2026-02-20",
-  "dry_run": true
-}
-```
-
-**Success Response (200)**:
-```json
-{
-  "success": true,
-  "dry_run": true,
-  "stats": {
-    "total_bookings": 45,
-    "changes_made": 8,
-    "original_score": 450000,
-    "optimized_score": 485000,
-    "improvement": 7.78
-  },
-  "changes": [
-    {
-      "booking_id": 5,
-      "guest_name": "홍길동",
-      "from_bed": "301A",
-      "to_bed": "302B"
-    }
-  ]
-}
-```
-
----
-
-### 5.5 최적화 설정
-
-#### GET /settings/bed_optimization
-설정 조회
-
-**Response**:
-```json
-{
-  "enabled": true,
-  "allow_auto_swap": true,
-  "allow_priority_realloc": true,
-  "max_swaps_per_booking": 5,
-  "cutoff_hour": 14
-}
-```
-
----
-
-#### PATCH /settings/bed_optimization
-설정 수정
-
-**Request Body**:
-```json
-{
-  "bed_optimization_setting": {
-    "enabled": true,
-    "cutoff_hour": 12
-  }
-}
-```
-
----
-
-## 6. 컨트롤러 구현
-
+### Bookings::AdvancedController
 ```ruby
 # app/controllers/bookings/advanced_controller.rb
 module Bookings
@@ -905,19 +750,70 @@ module Bookings
 end
 ```
 
----
+### Settings::BedOptimizationController
+```ruby
+# app/controllers/settings/bed_optimization_controller.rb
+module Settings
+  class BedOptimizationController < ApplicationController
+    before_action :require_admin_or_owner
 
-## 7. 라우팅
+    def show
+      @setting = BedOptimizationSetting.for_hotel(current_hotel)
 
+      respond_to do |format|
+        format.html
+        format.json { render json: setting_json(@setting) }
+      end
+    end
+
+    def update
+      @setting = BedOptimizationSetting.for_hotel(current_hotel)
+
+      if @setting.update(setting_params)
+        respond_to do |format|
+          format.html { redirect_to settings_bed_optimization_path, notice: "설정이 저장되었습니다" }
+          format.json { render json: setting_json(@setting) }
+        end
+      else
+        respond_to do |format|
+          format.html { render :show, status: :unprocessable_entity }
+          format.json { render json: { errors: @setting.errors }, status: :unprocessable_entity }
+        end
+      end
+    end
+
+    private
+
+    def setting_params
+      params.require(:bed_optimization_setting).permit(
+        :enabled, :allow_auto_swap, :allow_priority_realloc,
+        :max_swaps_per_booking, :cutoff_hour
+      )
+    end
+
+    def setting_json(setting)
+      {
+        enabled: setting.enabled,
+        allow_auto_swap: setting.allow_auto_swap,
+        allow_priority_realloc: setting.allow_priority_realloc,
+        max_swaps_per_booking: setting.max_swaps_per_booking,
+        cutoff_hour: setting.cutoff_hour
+      }
+    end
+  end
+end
+```
+
+### 라우팅
 ```ruby
 # config/routes.rb
 Rails.application.routes.draw do
   namespace :bookings do
-    post :swap
-    post :merge
+    post :swap, to: 'advanced#swap'
+    post :merge, to: 'advanced#merge'
     delete 'merge/:group_id', to: 'advanced#unmerge', as: :unmerge
     post ':id/split', to: 'advanced#split', as: :split
-    post :optimize
+    post :optimize, to: 'advanced#optimize'
   end
 
   namespace :settings do
@@ -926,12 +822,31 @@ Rails.application.routes.draw do
 end
 ```
 
+### 완료 기준
+- POST /bookings/swap -> 침대 교환 성공
+- POST /bookings/merge -> 병합 성공
+- DELETE /bookings/merge/:group_id -> 병합 해제
+- POST /bookings/:id/split -> 분할 성공
+- POST /bookings/optimize -> 최적화 실행
+
+### Commit Message
+```
+feat: add advanced booking controllers and routes
+```
+
 ---
 
-## 8. 뷰 컴포넌트
+## Step 5.5: Views & Tests
+**Branch**: `feat/phase-5-step-5-views`
 
-### 8.1 침대 교환 다이얼로그
+### 작업 내용
+- [ ] 침대 교환 다이얼로그
+- [ ] 예약 병합 다이얼로그
+- [ ] 예약 분할 다이얼로그
+- [ ] 캘린더에서 병합된 예약 시각화
+- [ ] 테스트 작성
 
+### 침대 교환 다이얼로그
 ```erb
 <!-- app/views/bookings/_swap_dialog.html.erb -->
 <div class="modal" data-controller="swap-dialog">
@@ -962,8 +877,7 @@ end
 </div>
 ```
 
-### 8.2 예약 병합 다이얼로그
-
+### 예약 병합 다이얼로그
 ```erb
 <!-- app/views/bookings/_merge_dialog.html.erb -->
 <div class="modal" data-controller="merge-dialog">
@@ -998,28 +912,7 @@ end
 </div>
 ```
 
-### 8.3 병합된 예약 캘린더 표시
-
-```erb
-<!-- 캘린더에서 병합된 예약은 하나의 연속 바로 표시 -->
-<% if booking.merged? %>
-  <div class="booking-bar merged"
-       style="width: calc(<%= merged_width(booking) %> * var(--cell-width));">
-    <span class="guest-name"><%= booking.guest_name %></span>
-    <span class="merged-indicator">병합됨</span>
-
-    <!-- 내부 경계선 -->
-    <% booking.merge_group.internal_boundaries.each do |boundary_date| %>
-      <div class="internal-boundary"
-           style="left: calc(<%= days_from_start(boundary_date) %> * var(--cell-width));">
-      </div>
-    <% end %>
-  </div>
-<% end %>
-```
-
-### 8.4 예약 분할 UI
-
+### 예약 분할 다이얼로그
 ```erb
 <!-- app/views/bookings/_split_dialog.html.erb -->
 <div class="modal" data-controller="split-dialog">
@@ -1040,7 +933,6 @@ end
     </div>
 
     <div class="split-preview" data-split-dialog-target="preview">
-      <!-- 분할 결과 미리보기 -->
       <div class="preview-section">
         <h4>예약 1 (원본)</h4>
         <p>기간: <span data-split-dialog-target="originalDates"></span></p>
@@ -1061,229 +953,163 @@ end
 </div>
 ```
 
----
+### 병합된 예약 캘린더 표시
+```erb
+<!-- 캘린더에서 병합된 예약은 하나의 연속 바로 표시 -->
+<% if booking.merged? %>
+  <div class="booking-bar merged"
+       style="width: calc(<%= merged_width(booking) %> * var(--cell-width));">
+    <span class="guest-name"><%= booking.guest_name %></span>
+    <span class="merged-indicator">병합됨</span>
 
-## 9. 테스트 시나리오
+    <!-- 내부 경계선 -->
+    <% booking.merge_group.internal_boundaries.each do |boundary_date| %>
+      <div class="internal-boundary"
+           style="left: calc(<%= days_from_start(boundary_date) %> * var(--cell-width));">
+      </div>
+    <% end %>
+  </div>
+<% end %>
+```
 
-### 9.1 침대 교환 테스트
-
+### 테스트
 ```ruby
 # test/services/bookings/swap_service_test.rb
+class Bookings::SwapServiceTest < ActiveSupport::TestCase
+  setup do
+    @hotel = hotels(:main)
+    @bed_a = beds(:bed_3f_a)
+    @bed_b = beds(:bed_3f_b)
+  end
 
-test "swaps beds between two bookings" do
-  booking1 = create_booking(bed: @bed_a, check_in: "2026-01-20", check_out: "2026-01-25")
-  booking2 = create_booking(bed: @bed_b, check_in: "2026-01-22", check_out: "2026-01-27")
+  test "swaps beds between two bookings" do
+    booking1 = create_booking(bed: @bed_a, check_in: "2026-01-20", check_out: "2026-01-25")
+    booking2 = create_booking(bed: @bed_b, check_in: "2026-01-22", check_out: "2026-01-27")
 
-  result = Bookings::SwapService.new(
-    source_booking: booking1,
-    target_bookings: [booking2]
-  ).call
-
-  assert result.success?
-  assert_equal @bed_b.id, booking1.reload.bed_id
-  assert_equal @bed_a.id, booking2.reload.bed_id
-end
-
-test "fails when bookings don't overlap" do
-  booking1 = create_booking(bed: @bed_a, check_in: "2026-01-20", check_out: "2026-01-22")
-  booking2 = create_booking(bed: @bed_b, check_in: "2026-01-25", check_out: "2026-01-27")
-
-  result = Bookings::SwapService.new(
-    source_booking: booking1,
-    target_bookings: [booking2]
-  ).call
-
-  assert_not result.success?
-  assert_match /겹쳐야/, result.error
-end
-
-test "fails when gender incompatible" do
-  male_bed = create_bed(room: create_room(gender: "male"))
-  female_booking = create_booking(bed: @bed_a, gender: "female", check_in: "2026-01-20", check_out: "2026-01-25")
-  male_booking = create_booking(bed: male_bed, gender: "male", check_in: "2026-01-22", check_out: "2026-01-27")
-
-  result = Bookings::SwapService.new(
-    source_booking: female_booking,
-    target_bookings: [male_booking]
-  ).call
-
-  assert_not result.success?
-  assert_match /성별/, result.error
-end
-```
-
-### 9.2 예약 병합 테스트
-
-```ruby
-# test/services/bookings/merge_service_test.rb
-
-test "merges consecutive bookings" do
-  b1 = create_booking(bed: @bed, check_in: "2026-01-20", check_out: "2026-01-23")
-  b2 = create_booking(bed: @bed, check_in: "2026-01-23", check_out: "2026-01-26")
-
-  result = Bookings::MergeService.new(
-    bookings: [b1, b2],
-    reason: :same_guest,
-    created_by: @user
-  ).call
-
-  assert result.success?
-  assert_equal 2, result.merge_group.bookings.count
-  assert b1.reload.merged?
-  assert b2.reload.merged?
-end
-
-test "fails when bookings not consecutive" do
-  b1 = create_booking(bed: @bed, check_in: "2026-01-20", check_out: "2026-01-23")
-  b2 = create_booking(bed: @bed, check_in: "2026-01-25", check_out: "2026-01-28")  # 갭 있음
-
-  result = Bookings::MergeService.new(
-    bookings: [b1, b2],
-    reason: :same_guest,
-    created_by: @user
-  ).call
-
-  assert_not result.success?
-  assert_match /연속/, result.error
-end
-
-test "fails when bookings on different beds" do
-  b1 = create_booking(bed: @bed_a, check_in: "2026-01-20", check_out: "2026-01-23")
-  b2 = create_booking(bed: @bed_b, check_in: "2026-01-23", check_out: "2026-01-26")
-
-  result = Bookings::MergeService.new(
-    bookings: [b1, b2],
-    reason: :same_guest,
-    created_by: @user
-  ).call
-
-  assert_not result.success?
-  assert_match /같은 침대/, result.error
-end
-```
-
-### 9.3 예약 분할 테스트
-
-```ruby
-# test/services/bookings/split_service_test.rb
-
-test "splits booking at given date" do
-  booking = create_booking(
-    check_in: "2026-01-20",
-    check_out: "2026-01-26",
-    total_price: 180000
-  )
-
-  result = Bookings::SplitService.new(
-    booking: booking,
-    split_date: "2026-01-23"
-  ).call
-
-  assert result.success?
-  assert_equal Date.parse("2026-01-23"), result.original_booking.check_out_date
-  assert_equal Date.parse("2026-01-23"), result.new_booking.check_in_date
-  assert_equal Date.parse("2026-01-26"), result.new_booking.check_out_date
-  assert_equal 90000, result.original_booking.total_price  # 3박 / 6박 * 180000
-  assert_equal 90000, result.new_booking.total_price       # 3박 / 6박 * 180000
-end
-
-test "fails when booking is too short" do
-  booking = create_booking(check_in: "2026-01-20", check_out: "2026-01-21")  # 1박
-
-  result = Bookings::SplitService.new(
-    booking: booking,
-    split_date: "2026-01-20"
-  ).call
-
-  assert_not result.success?
-  assert_match /2박 이상/, result.error
-end
-```
-
-### 9.4 최적화 테스트
-
-```ruby
-# test/services/bookings/optimization_service_test.rb
-
-test "optimizes bed assignments by guest value" do
-  # 고가치 게스트
-  high_value = create_booking(
-    bed: @low_score_bed,  # 점수 낮은 침대에 배정됨
-    total_price: 300000,
-    platform: "direct"
-  )
-
-  # 저가치 게스트
-  low_value = create_booking(
-    bed: @high_score_bed,  # 점수 높은 침대에 배정됨
-    total_price: 100000,
-    platform: "hostelworld"
-  )
-
-  result = Bookings::OptimizationService.new(
-    hotel: @hotel,
-    date_range: Date.current..Date.current + 30,
-    dry_run: false
-  ).call
-
-  assert result.success?
-  # 고가치 게스트가 점수 높은 침대로 이동해야 함
-  assert_equal @high_score_bed.id, high_value.reload.bed_id
-  assert_equal @low_score_bed.id, low_value.reload.bed_id
-end
-
-test "respects cutoff hour for today's check-ins" do
-  # 14시 이후, 안내 발송된 예약은 이동 불가
-  travel_to Time.zone.local(2026, 1, 22, 15, 0) do
-    notified = create_booking(
-      check_in: Date.current,
-      notification_sent_at: 1.hour.ago
-    )
-
-    result = Bookings::OptimizationService.new(
-      hotel: @hotel,
-      date_range: Date.current..Date.current + 30,
-      dry_run: true
+    result = Bookings::SwapService.new(
+      source_booking: booking1,
+      target_bookings: [booking2]
     ).call
 
-    # notified 예약은 변경 대상에 포함되지 않아야 함
-    assert_not result.changes.any? { |c| c[:booking_id] == notified.id }
+    assert result.success?
+    assert_equal @bed_b.id, booking1.reload.bed_id
+    assert_equal @bed_a.id, booking2.reload.bed_id
+  end
+
+  test "fails when bookings don't overlap" do
+    booking1 = create_booking(bed: @bed_a, check_in: "2026-01-20", check_out: "2026-01-22")
+    booking2 = create_booking(bed: @bed_b, check_in: "2026-01-25", check_out: "2026-01-27")
+
+    result = Bookings::SwapService.new(
+      source_booking: booking1,
+      target_bookings: [booking2]
+    ).call
+
+    assert_not result.success?
+    assert_match /겹쳐야/, result.error
+  end
+end
+
+# test/services/bookings/merge_service_test.rb
+class Bookings::MergeServiceTest < ActiveSupport::TestCase
+  test "merges consecutive bookings" do
+    b1 = create_booking(bed: @bed, check_in: "2026-01-20", check_out: "2026-01-23")
+    b2 = create_booking(bed: @bed, check_in: "2026-01-23", check_out: "2026-01-26")
+
+    result = Bookings::MergeService.new(
+      bookings: [b1, b2],
+      reason: :same_guest,
+      created_by: @user
+    ).call
+
+    assert result.success?
+    assert_equal 2, result.merge_group.bookings.count
+    assert b1.reload.merged?
+    assert b2.reload.merged?
+  end
+
+  test "fails when bookings not consecutive" do
+    b1 = create_booking(bed: @bed, check_in: "2026-01-20", check_out: "2026-01-23")
+    b2 = create_booking(bed: @bed, check_in: "2026-01-25", check_out: "2026-01-28")
+
+    result = Bookings::MergeService.new(
+      bookings: [b1, b2],
+      reason: :same_guest,
+      created_by: @user
+    ).call
+
+    assert_not result.success?
+    assert_match /연속/, result.error
+  end
+end
+
+# test/services/bookings/split_service_test.rb
+class Bookings::SplitServiceTest < ActiveSupport::TestCase
+  test "splits booking at given date" do
+    booking = create_booking(
+      check_in: "2026-01-20",
+      check_out: "2026-01-26",
+      total_price: 180000
+    )
+
+    result = Bookings::SplitService.new(
+      booking: booking,
+      split_date: "2026-01-23"
+    ).call
+
+    assert result.success?
+    assert_equal Date.parse("2026-01-23"), result.original_booking.check_out_date
+    assert_equal Date.parse("2026-01-23"), result.new_booking.check_in_date
+    assert_equal 90000, result.original_booking.total_price  # 3박/6박 * 180000
+    assert_equal 90000, result.new_booking.total_price
+  end
+end
+
+# test/services/bookings/optimization_service_test.rb
+class Bookings::OptimizationServiceTest < ActiveSupport::TestCase
+  test "respects cutoff hour for today's check-ins" do
+    travel_to Time.zone.local(2026, 1, 22, 15, 0) do
+      notified = create_booking(
+        check_in: Date.current,
+        notification_sent_at: 1.hour.ago
+      )
+
+      result = Bookings::OptimizationService.new(
+        hotel: @hotel,
+        date_range: Date.current..Date.current + 30,
+        dry_run: true
+      ).call
+
+      assert_not result.changes.any? { |c| c[:booking_id] == notified.id }
+    end
   end
 end
 ```
 
----
+### 완료 기준
+```bash
+rails test
+# 모든 테스트 통과
+```
 
-## 10. 완료 조건 (Checklist)
-
-- [ ] bookings 테이블 확장 마이그레이션
-- [ ] booking_merge_groups 테이블 마이그레이션
-- [ ] booking_merge_links 테이블 마이그레이션
-- [ ] bed_optimization_settings 테이블 마이그레이션
-- [ ] BookingMergeGroup 모델 구현
-- [ ] BookingMergeLink 모델 구현
-- [ ] BedOptimizationSetting 모델 구현
-- [ ] Booking 모델 확장 (merged?, guest_value 등)
-- [ ] SwapService 구현
-- [ ] MergeService 구현
-- [ ] SplitService 구현
-- [ ] OptimizationService 구현
-- [ ] Bookings::AdvancedController 구현
-- [ ] 라우팅 설정
-- [ ] 침대 교환 다이얼로그 구현
-- [ ] 예약 병합 다이얼로그 구현
-- [ ] 예약 분할 UI 구현
-- [ ] 최적화 설정 페이지 구현
-- [ ] 캘린더에서 병합된 예약 시각화
-- [ ] 침대 교환 정상 동작 확인
-- [ ] 예약 병합/해제 정상 동작 확인
-- [ ] 예약 분할 시 가격 분배 확인
-- [ ] 당일 14시 이후 자동 이동 불가 확인
-- [ ] 모든 테스트 케이스 통과
+### Commit Message
+```
+feat: complete phase 5 with views and tests
+```
 
 ---
 
-## 11. 다음 Phase 연결
+## Phase 5 완료 체크리스트
+
+| Step | 내용 | 상태 |
+|------|------|------|
+| 5.1 | Database Schema | ⬜ |
+| 5.2 | Models | ⬜ |
+| 5.3 | Services | ⬜ |
+| 5.4 | Controllers | ⬜ |
+| 5.5 | Views & Tests | ⬜ |
+
+## 다음 Phase 연결
 
 Phase 5 완료 후:
 - Phase 6에서 병합된 예약의 내부 경계일에 청소 스킵 처리
