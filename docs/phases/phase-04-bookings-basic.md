@@ -1,29 +1,19 @@
-# Phase 4: Bookings Basic (예약 기본)
+# Phase 4: Bookings Basic (예약 기본) - 5 Steps
 
-## 1. 개요
+> 예약 CRUD, 직접 예약 생성, 캘린더 뷰, 침대 선택기 구현
 
-### 1.1 목표
-예약 CRUD, 직접 예약 생성, 캘린더 뷰, 침대 그리드 선택기, 미배정 예약 큐 구현.
+## Step 4.1: Database Schema
+**Branch**: `feat/phase-4-step-1-db`
 
-### 1.2 의존성
-- Phase 3 (객실/침대) - `beds` 테이블 필요
+### 작업 내용
+- [ ] bookings 테이블 마이그레이션 생성
+- [ ] 인덱스 설정
 
-### 1.3 예상 작업량
-- 모델: 1개 (Booking)
-- 컨트롤러: 1개 (Bookings)
-- 뷰: 7개
-- 마이그레이션: 1개
-- Stimulus 컨트롤러: 3개
-
----
-
-## 2. 데이터 모델
-
-### 2.1 bookings 테이블
+### 마이그레이션
 
 ```ruby
 # db/migrate/xxx_create_bookings.rb
-class CreateBookings < ActiveRecord::Migration[7.1]
+class CreateBookings < ActiveRecord::Migration[8.0]
   def change
     create_table :bookings do |t|
       t.references :hotel, null: false, foreign_key: true, type: :uuid
@@ -66,7 +56,7 @@ class CreateBookings < ActiveRecord::Migration[7.1]
 end
 ```
 
-### 2.2 필드 상세
+### 필드 상세
 
 | 필드 | 타입 | 제약조건 | 설명 |
 |------|------|----------|------|
@@ -89,11 +79,28 @@ end
 | `currency` | string(3) | NOT NULL, default: 'KRW' | 통화 |
 | `notes` | text | nullable | 특별 요청사항 |
 
+### 완료 기준
+```bash
+bin/rails db:migrate
+bin/rails db:migrate:status  # bookings 확인
+```
+
+### Commit Message
+```
+feat: create bookings table with guest and pricing fields
+```
+
 ---
 
-## 3. Model 구현
+## Step 4.2: Models
+**Branch**: `feat/phase-4-step-2-models`
 
-### 3.1 Booking Model
+### 작업 내용
+- [ ] Booking 모델 구현
+- [ ] Validations 및 Scopes
+- [ ] BookingsHelper 구현
+
+### Booking Model
 
 ```ruby
 # app/models/booking.rb
@@ -102,7 +109,7 @@ class Booking < ApplicationRecord
   belongs_to :bed, optional: true
   has_one :room, through: :bed
 
-  enum gender: { mixed: 0, male: 1, female: 2 }
+  enum :gender, { mixed: 0, male: 1, female: 2 }
 
   # 지원 플랫폼
   PLATFORMS = %w[direct airbnb hostelworld booking agoda expedia other].freeze
@@ -203,9 +210,34 @@ class Booking < ApplicationRecord
 end
 ```
 
----
+### Hotel 연관관계 추가
 
-## 4. 플랫폼별 색상 코드
+```ruby
+# app/models/hotel.rb 에 추가
+has_many :bookings, dependent: :destroy
+```
+
+### Bed 연관관계 및 메서드 추가
+
+```ruby
+# app/models/bed.rb 에 추가
+has_many :bookings, dependent: :nullify
+
+# 날짜 범위에 대한 가용성 확인
+def available?(check_in, check_out, exclude_booking_id: nil)
+  query = bookings.where("check_in_date < ? AND check_out_date > ?", check_out, check_in)
+  query = query.where.not(id: exclude_booking_id) if exclude_booking_id
+  !query.exists?
+end
+
+scope :available_for_dates, ->(check_in, check_out) {
+  left_joins(:bookings)
+    .where("bookings.id IS NULL OR NOT (bookings.check_in_date < ? AND bookings.check_out_date > ?)", check_out, check_in)
+    .distinct
+}
+```
+
+### BookingsHelper
 
 ```ruby
 # app/helpers/bookings_helper.rb
@@ -239,250 +271,32 @@ module BookingsHelper
 end
 ```
 
----
+### 완료 기준
+```bash
+bin/rails test test/models/booking_test.rb
+```
 
-## 5. API 엔드포인트
-
-### 5.1 예약 CRUD
-
-#### GET /bookings
-예약 목록 (필터 적용)
-
-**Query Parameters**:
-- `start_date`: 시작 날짜 (default: today)
-- `end_date`: 종료 날짜 (default: today + 30)
-- `platform`: 플랫폼 필터
-- `status`: assigned/unassigned
-
-**Response**: HTML 또는 JSON
-```json
-{
-  "bookings": [
-    {
-      "id": 1,
-      "guest_name": "홍길동",
-      "check_in_date": "2026-01-20",
-      "check_out_date": "2026-01-23",
-      "nights": 3,
-      "bed": { "id": 1, "name": "301A", "room_name": "3층 여성" },
-      "platform": "direct",
-      "total_price": 90000,
-      "gender": "male"
-    }
-  ],
-  "meta": {
-    "total": 50,
-    "assigned": 45,
-    "unassigned": 5
-  }
-}
+### Commit Message
+```
+feat: implement Booking model with validations and scopes
 ```
 
 ---
 
-#### GET /bookings/calendar
-캘린더 뷰 데이터
+## Step 4.3: Controllers
+**Branch**: `feat/phase-4-step-3-controllers`
 
-**Query Parameters**:
-- `start_date`: 시작 날짜 (default: today)
-- `days`: 표시 일수 (default: 30, max: 60)
+### 작업 내용
+- [ ] BookingsController CRUD 구현
+- [ ] Beds::AvailabilityController 구현
+- [ ] 라우팅 설정
 
-**Response**:
-```json
-{
-  "start_date": "2026-01-20",
-  "end_date": "2026-02-19",
-  "floors": [
-    {
-      "floor": 3,
-      "rooms": [
-        {
-          "room_id": 1,
-          "room_name": "3층 여성",
-          "gender": "female",
-          "beds": [
-            {
-              "bed_id": 1,
-              "bed_name": "301A",
-              "bookings": [
-                {
-                  "id": 1,
-                  "guest_name": "홍길동",
-                  "check_in_date": "2026-01-20",
-                  "check_out_date": "2026-01-23",
-                  "platform": "direct",
-                  "color": "#22c55e"
-                }
-              ]
-            }
-          ]
-        }
-      ],
-      "availability": {
-        "2026-01-20": 12,
-        "2026-01-21": 10,
-        "2026-01-22": 8
-      }
-    }
-  ]
-}
-```
-
----
-
-#### GET /bookings/unassigned
-미배정 예약 목록
-
-**Response**:
-```json
-{
-  "bookings": [
-    {
-      "id": 10,
-      "guest_name": "Jane Doe",
-      "check_in_date": "2026-01-25",
-      "check_out_date": "2026-01-28",
-      "gender": "female",
-      "platform": "hostelworld",
-      "suggested_beds": [
-        { "id": 5, "name": "302A", "score": 80 },
-        { "id": 6, "name": "302B", "score": 70 }
-      ]
-    }
-  ],
-  "count": 5
-}
-```
-
----
-
-#### GET /bookings/new
-예약 생성 폼
-
----
-
-#### POST /bookings
-예약 생성
-
-**Request Body**:
-```json
-{
-  "booking": {
-    "guest_name": "홍길동",
-    "guest_email": "hong@example.com",
-    "guest_phone": "010-1234-5678",
-    "guest_country": "KR",
-    "check_in_date": "2026-01-25",
-    "check_out_date": "2026-01-28",
-    "arrival_hour": "15:00",
-    "gender": "male",
-    "platform": "direct",
-    "bed_id": 1,
-    "total_price": 90000,
-    "occupancy_adults": 1,
-    "occupancy_children": 0,
-    "notes": "늦은 체크인 예정"
-  }
-}
-```
-
-**Success Response (302 or 201)**:
-- HTML: `/bookings/:id`로 리다이렉트
-- JSON: 생성된 예약 데이터
-
-**Error Response (422)**:
-```json
-{
-  "errors": {
-    "bed_id": ["해당 침대는 선택한 기간에 이미 예약되어 있습니다"],
-    "check_out_date": ["체크아웃 날짜는 체크인 날짜 이후여야 합니다"]
-  }
-}
-```
-
----
-
-#### GET /bookings/:id
-예약 상세
-
----
-
-#### GET /bookings/:id/edit
-예약 수정 폼
-
----
-
-#### PATCH /bookings/:id
-예약 수정
-
-**Request Body**: (변경할 필드만)
-```json
-{
-  "booking": {
-    "bed_id": 2,
-    "check_out_date": "2026-01-30"
-  }
-}
-```
-
----
-
-#### DELETE /bookings/:id
-예약 삭제
-
----
-
-### 5.2 침대 가용성
-
-#### GET /beds/availability
-날짜 범위에 대한 침대 가용성 조회
-
-**Query Parameters**:
-- `check_in`: 체크인 날짜 (required)
-- `check_out`: 체크아웃 날짜 (required)
-- `gender`: 성별 필터 (optional)
-- `exclude_booking_id`: 제외할 예약 ID (수정 시 사용)
-
-**Response**:
-```json
-{
-  "available_beds": [
-    {
-      "id": 1,
-      "name": "301A",
-      "room_name": "3층 여성",
-      "floor": 3,
-      "gender": "female",
-      "score": 80,
-      "position": "TL"
-    }
-  ],
-  "unavailable_beds": [
-    {
-      "id": 2,
-      "name": "301B",
-      "room_name": "3층 여성",
-      "conflicting_booking": {
-        "id": 5,
-        "guest_name": "기존 게스트",
-        "check_in_date": "2026-01-24",
-        "check_out_date": "2026-01-27"
-      }
-    }
-  ]
-}
-```
-
----
-
-## 6. 컨트롤러 구현
-
-### 6.1 BookingsController
+### BookingsController
 
 ```ruby
 # app/controllers/bookings_controller.rb
 class BookingsController < ApplicationController
-  before_action :require_admin_or_owner, except: [:index, :show, :calendar, :unassigned]
+  include HotelAuthorization
   before_action :set_booking, only: [:show, :edit, :update, :destroy]
 
   def index
@@ -520,7 +334,7 @@ class BookingsController < ApplicationController
                              .order(:check_in_date)
                              .includes(:hotel)
 
-    @bookings = @bookings.map do |booking|
+    @bookings_data = @bookings.map do |booking|
       booking.as_json.merge(
         suggested_beds: suggest_beds_for(booking)
       )
@@ -654,7 +468,7 @@ class BookingsController < ApplicationController
           check_in_date: booking.check_in_date,
           check_out_date: booking.check_out_date,
           platform: booking.platform,
-          color: platform_color(booking.platform)
+          color: helpers.platform_color(booking.platform)
         }
       end
     }
@@ -686,15 +500,42 @@ class BookingsController < ApplicationController
       { id: bed.id, name: bed.display_name, score: bed.score }
     end
   end
+
+  def booking_list_json(bookings)
+    {
+      bookings: bookings.map { |b| booking_json(b) },
+      meta: {
+        total: bookings.count,
+        assigned: bookings.assigned.count,
+        unassigned: bookings.unassigned.count
+      }
+    }
+  end
+
+  def booking_json(booking)
+    {
+      id: booking.id,
+      guest_name: booking.guest_name,
+      check_in_date: booking.check_in_date,
+      check_out_date: booking.check_out_date,
+      nights: booking.nights,
+      bed: booking.bed ? { id: booking.bed.id, name: booking.bed.name, room_name: booking.bed.room.name } : nil,
+      platform: booking.platform,
+      total_price: booking.total_price,
+      gender: booking.gender
+    }
+  end
 end
 ```
 
-### 6.2 Beds::AvailabilityController
+### Beds::AvailabilityController
 
 ```ruby
 # app/controllers/beds/availability_controller.rb
 module Beds
   class AvailabilityController < ApplicationController
+    include HotelAuthorization
+
     def index
       check_in = Date.parse(params[:check_in])
       check_out = Date.parse(params[:check_out])
@@ -754,64 +595,78 @@ module Beds
 end
 ```
 
----
-
-## 7. 라우팅
+### 라우팅
 
 ```ruby
-# config/routes.rb
-Rails.application.routes.draw do
-  resources :bookings do
-    collection do
-      get :calendar
-      get :unassigned
-    end
-  end
-
-  namespace :beds do
-    get :availability, to: 'availability#index'
+# config/routes.rb 에 추가
+resources :bookings do
+  collection do
+    get :calendar
+    get :unassigned
   end
 end
+
+namespace :beds do
+  get :availability, to: 'availability#index'
+end
+```
+
+### 완료 기준
+```bash
+bin/rails routes | grep booking
+bin/rails test test/controllers/bookings_controller_test.rb
+```
+
+### Commit Message
+```
+feat: implement BookingsController and Beds::AvailabilityController
 ```
 
 ---
 
-## 8. 뷰 컴포넌트
+## Step 4.4: Views & Calendar
+**Branch**: `feat/phase-4-step-4-views`
 
-### 8.1 30일 캘린더 그리드 (bookings/calendar.html.erb)
+### 작업 내용
+- [ ] 30일 캘린더 그리드 뷰
+- [ ] 예약 바 파셜
+- [ ] 예약 폼 (생성/수정)
+- [ ] Stimulus 컨트롤러
 
-**구조**:
+### 캘린더 뷰
+
 ```erb
+<!-- app/views/bookings/calendar.html.erb -->
 <div class="calendar-container" data-controller="calendar">
   <!-- 네비게이션 -->
-  <div class="calendar-nav">
-    <%= link_to "← 이전", calendar_bookings_path(start_date: @start_date - 30), data: { turbo_frame: "calendar" } %>
-    <button data-action="calendar#goToday">오늘</button>
-    <%= link_to "다음 →", calendar_bookings_path(start_date: @start_date + 30), data: { turbo_frame: "calendar" } %>
+  <div class="calendar-nav flex justify-between items-center mb-4">
+    <%= link_to "← 이전", calendar_bookings_path(start_date: @start_date - 30), data: { turbo_frame: "calendar" }, class: "btn btn-secondary" %>
+    <button data-action="calendar#goToday" class="btn btn-primary">오늘</button>
+    <%= link_to "다음 →", calendar_bookings_path(start_date: @start_date + 30), data: { turbo_frame: "calendar" }, class: "btn btn-secondary" %>
   </div>
 
   <!-- 날짜 헤더 -->
-  <div class="calendar-header">
-    <div class="calendar-corner">침대</div>
+  <div class="calendar-header flex">
+    <div class="calendar-corner w-32 flex-shrink-0 font-bold p-2 bg-gray-100">침대</div>
     <% (@start_date...@end_date).each do |date| %>
-      <div class="calendar-date <%= 'today' if date == Date.current %>">
-        <span class="day"><%= date.day %></span>
-        <span class="weekday"><%= I18n.l(date, format: '%a') %></span>
+      <div class="calendar-date w-12 text-center p-1 <%= 'bg-blue-100' if date == Date.current %>">
+        <span class="day block text-sm font-bold"><%= date.day %></span>
+        <span class="weekday block text-xs text-gray-500"><%= I18n.l(date, format: '%a') %></span>
       </div>
     <% end %>
   </div>
 
   <!-- 층별 그리드 -->
   <% @calendar_data[:floors].each do |floor_data| %>
-    <div class="floor-section">
-      <h3><%= floor_data[:floor] %>층</h3>
+    <div class="floor-section mb-6">
+      <h3 class="text-lg font-bold my-2"><%= floor_data[:floor] %>층</h3>
 
       <!-- 가용성 행 -->
-      <div class="availability-row">
-        <div class="row-label">가용 침대</div>
+      <div class="availability-row flex border-b">
+        <div class="row-label w-32 flex-shrink-0 p-2 bg-gray-50">가용 침대</div>
         <% floor_data[:availability].each do |date, count| %>
-          <div class="availability-cell">
-            <span class="<%= count == 0 ? 'full' : '' %>"><%= count %></span>
+          <div class="availability-cell w-12 text-center p-1 <%= count == 0 ? 'bg-red-100' : 'bg-green-50' %>">
+            <span class="text-sm"><%= count %></span>
           </div>
         <% end %>
       </div>
@@ -819,14 +674,14 @@ end
       <!-- 침대별 행 -->
       <% floor_data[:rooms].each do |room| %>
         <% room[:beds].each do |bed| %>
-          <div class="bed-row">
-            <div class="bed-label">
-              <%= bed[:bed_name] %>
-              <span class="room-name"><%= room[:room_name] %></span>
+          <div class="bed-row flex border-b relative" style="height: 40px;">
+            <div class="bed-label w-32 flex-shrink-0 p-2 text-sm">
+              <span class="font-medium"><%= bed[:bed_name] %></span>
+              <span class="text-gray-500 text-xs block"><%= room[:room_name] %></span>
             </div>
 
             <!-- 예약 바 렌더링 영역 -->
-            <div class="bookings-track" data-bed-id="<%= bed[:bed_id] %>">
+            <div class="bookings-track relative flex-1" data-bed-id="<%= bed[:bed_id] %>">
               <% bed[:bookings].each do |booking| %>
                 <%= render partial: 'booking_bar', locals: { booking: booking, start_date: @start_date } %>
               <% end %>
@@ -839,9 +694,10 @@ end
 </div>
 ```
 
-### 8.2 예약 바 파셜 (_booking_bar.html.erb)
+### 예약 바 파셜
 
 ```erb
+<!-- app/views/bookings/_booking_bar.html.erb -->
 <%
   # 위치 계산
   bar_start = [(booking[:check_in_date].to_date - start_date).to_i, 0].max
@@ -849,17 +705,159 @@ end
   bar_width = bar_end - bar_start
 %>
 
-<div class="booking-bar"
-     style="left: calc(<%= bar_start %> * var(--cell-width));
-            width: calc(<%= bar_width %> * var(--cell-width));
+<div class="booking-bar absolute top-1 h-8 rounded text-white text-xs flex items-center px-2 cursor-pointer truncate"
+     style="left: calc(<%= bar_start %> * 3rem);
+            width: calc(<%= bar_width %> * 3rem);
             background-color: <%= booking[:color] %>;"
      data-booking-id="<%= booking[:id] %>"
      data-action="click->calendar#showBookingDetail">
-  <span class="guest-name"><%= booking[:guest_name] %></span>
+  <span class="guest-name truncate"><%= booking[:guest_name] %></span>
 </div>
 ```
 
-### 8.3 침대 그리드 선택기 (Stimulus Controller)
+### 예약 폼
+
+```erb
+<!-- app/views/bookings/_form.html.erb -->
+<%= form_with model: @booking, url: @booking.new_record? ? bookings_path : booking_path(@booking),
+              data: { controller: "booking-form" } do |f| %>
+
+  <% if @booking.errors.any? %>
+    <div class="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded mb-4">
+      <ul>
+        <% @booking.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <div class="form-section mb-6">
+    <h3 class="text-lg font-bold mb-4">게스트 정보</h3>
+
+    <div class="grid grid-cols-2 gap-4">
+      <div>
+        <%= f.label :guest_name, "이름 *", class: "block text-sm font-medium" %>
+        <%= f.text_field :guest_name, required: true, class: "mt-1 block w-full rounded border-gray-300" %>
+      </div>
+
+      <div>
+        <%= f.label :guest_surname, "성", class: "block text-sm font-medium" %>
+        <%= f.text_field :guest_surname, class: "mt-1 block w-full rounded border-gray-300" %>
+      </div>
+
+      <div>
+        <%= f.label :guest_email, "이메일", class: "block text-sm font-medium" %>
+        <%= f.email_field :guest_email, class: "mt-1 block w-full rounded border-gray-300" %>
+      </div>
+
+      <div>
+        <%= f.label :guest_phone, "연락처", class: "block text-sm font-medium" %>
+        <%= f.tel_field :guest_phone, class: "mt-1 block w-full rounded border-gray-300" %>
+      </div>
+
+      <div>
+        <%= f.label :guest_country, "국가", class: "block text-sm font-medium" %>
+        <%= f.text_field :guest_country, maxlength: 2, placeholder: "KR", class: "mt-1 block w-full rounded border-gray-300" %>
+      </div>
+
+      <div>
+        <%= f.label :gender, "성별 *", class: "block text-sm font-medium" %>
+        <div class="mt-2 space-x-4" data-action="change->bed-selector#genderChanged">
+          <%= f.radio_button :gender, "male", class: "mr-1" %> 남성
+          <%= f.radio_button :gender, "female", class: "mr-1 ml-4" %> 여성
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="form-section mb-6">
+    <h3 class="text-lg font-bold mb-4">예약 정보</h3>
+
+    <div class="grid grid-cols-2 gap-4">
+      <div>
+        <%= f.label :check_in_date, "체크인 *", class: "block text-sm font-medium" %>
+        <%= f.date_field :check_in_date, required: true, class: "mt-1 block w-full rounded border-gray-300",
+                         data: { action: "change->bed-selector#dateChanged" } %>
+      </div>
+
+      <div>
+        <%= f.label :check_out_date, "체크아웃 *", class: "block text-sm font-medium" %>
+        <%= f.date_field :check_out_date, required: true, class: "mt-1 block w-full rounded border-gray-300",
+                         data: { action: "change->bed-selector#dateChanged" } %>
+      </div>
+
+      <div>
+        <%= f.label :arrival_hour, "도착 예정 시간", class: "block text-sm font-medium" %>
+        <%= f.time_field :arrival_hour, class: "mt-1 block w-full rounded border-gray-300" %>
+      </div>
+
+      <div>
+        <%= f.label :platform, "예약 플랫폼 *", class: "block text-sm font-medium" %>
+        <%= f.select :platform, Booking::PLATFORMS.map { |p| [helpers.platform_label(p), p] },
+                     {}, class: "mt-1 block w-full rounded border-gray-300" %>
+      </div>
+    </div>
+  </div>
+
+  <div class="form-section mb-6">
+    <h3 class="text-lg font-bold mb-4">침대 선택</h3>
+
+    <div data-controller="bed-selector"
+         data-bed-selector-check-in-value="<%= @booking.check_in_date %>"
+         data-bed-selector-check-out-value="<%= @booking.check_out_date %>"
+         data-bed-selector-gender-value="<%= @booking.gender %>"
+         data-bed-selector-exclude-booking-id-value="<%= @booking.id %>">
+
+      <%= f.hidden_field :bed_id, data: { bed_selector_target: "hiddenInput" } %>
+
+      <div class="mb-4">
+        선택된 침대: <strong data-bed-selector-target="selectedDisplay">
+          <%= @booking.bed&.display_name || '없음' %>
+        </strong>
+      </div>
+
+      <div data-bed-selector-target="grid" class="border rounded p-4 min-h-32">
+        <!-- 동적으로 로드됨 -->
+        <p class="text-gray-500">날짜와 성별을 선택하면 가용 침대가 표시됩니다.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="form-section mb-6">
+    <h3 class="text-lg font-bold mb-4">가격 및 인원</h3>
+
+    <div class="grid grid-cols-3 gap-4">
+      <div>
+        <%= f.label :total_price, "총 가격 (원)", class: "block text-sm font-medium" %>
+        <%= f.number_field :total_price, min: 0, step: 1000, class: "mt-1 block w-full rounded border-gray-300" %>
+      </div>
+
+      <div>
+        <%= f.label :occupancy_adults, "성인", class: "block text-sm font-medium" %>
+        <%= f.number_field :occupancy_adults, min: 1, max: 10, class: "mt-1 block w-full rounded border-gray-300" %>
+      </div>
+
+      <div>
+        <%= f.label :occupancy_children, "아동", class: "block text-sm font-medium" %>
+        <%= f.number_field :occupancy_children, min: 0, max: 10, class: "mt-1 block w-full rounded border-gray-300" %>
+      </div>
+    </div>
+  </div>
+
+  <div class="form-section mb-6">
+    <h3 class="text-lg font-bold mb-4">메모</h3>
+    <%= f.text_area :notes, rows: 4, class: "mt-1 block w-full rounded border-gray-300" %>
+  </div>
+
+  <div class="form-actions flex gap-4">
+    <%= f.submit @booking.new_record? ? "예약 생성" : "예약 수정", class: "btn btn-primary" %>
+    <%= link_to "취소", bookings_path, class: "btn btn-secondary" %>
+  </div>
+<% end %>
+```
+
+### Bed Selector Stimulus Controller
 
 ```javascript
 // app/javascript/controllers/bed_selector_controller.js
@@ -875,14 +873,18 @@ export default class extends Controller {
   }
 
   connect() {
-    this.loadAvailability()
+    if (this.checkInValue && this.checkOutValue) {
+      this.loadAvailability()
+    }
   }
 
   async loadAvailability() {
+    if (!this.checkInValue || !this.checkOutValue) return
+
     const params = new URLSearchParams({
       check_in: this.checkInValue,
       check_out: this.checkOutValue,
-      gender: this.genderValue,
+      gender: this.genderValue || '',
       exclude_booking_id: this.excludeBookingIdValue || ''
     })
 
@@ -895,33 +897,35 @@ export default class extends Controller {
   renderGrid(data) {
     const { available_beds, unavailable_beds } = data
 
-    let html = '<div class="bed-grid">'
+    let html = '<div class="grid grid-cols-4 gap-2">'
 
     // 층별 그룹화
     const byFloor = this.groupByFloor([...available_beds, ...unavailable_beds])
 
-    for (const [floor, beds] of Object.entries(byFloor)) {
-      html += `<div class="floor-group"><h4>${floor}층</h4><div class="beds">`
+    for (const [floor, beds] of Object.entries(byFloor).sort()) {
+      html += `<div class="col-span-4 font-bold mt-4">${floor}층</div>`
 
       for (const bed of beds) {
         const isAvailable = available_beds.some(b => b.id === bed.id)
         const isSelected = this.hiddenInputTarget.value == bed.id
 
+        const bgClass = isSelected ? 'bg-blue-500 text-white' :
+                        isAvailable ? 'bg-green-100 hover:bg-green-200 cursor-pointer' :
+                        'bg-gray-200 cursor-not-allowed'
+
         html += `
           <button type="button"
-                  class="bed-cell ${isAvailable ? 'available' : 'occupied'} ${isSelected ? 'selected' : ''}"
+                  class="p-2 rounded text-sm ${bgClass}"
                   ${isAvailable ? `data-action="click->bed-selector#selectBed"` : 'disabled'}
                   data-bed-id="${bed.id}"
                   data-bed-name="${bed.name}">
-            <span class="bed-name">${bed.name}</span>
-            <span class="bed-score">${bed.score}점</span>
+            <span class="block font-medium">${bed.name}</span>
+            <span class="block text-xs">${bed.score}점</span>
             ${!isAvailable && bed.conflicting_booking ?
-              `<span class="conflict">${bed.conflicting_booking.guest_name}</span>` : ''}
+              `<span class="block text-xs text-red-600">${bed.conflicting_booking.guest_name}</span>` : ''}
           </button>
         `
       }
-
-      html += '</div></div>'
     }
 
     html += '</div>'
@@ -934,12 +938,16 @@ export default class extends Controller {
     const bedName = button.dataset.bedName
 
     // 이전 선택 해제
-    this.gridTarget.querySelectorAll('.bed-cell.selected').forEach(el => {
-      el.classList.remove('selected')
+    this.gridTarget.querySelectorAll('button').forEach(el => {
+      el.classList.remove('bg-blue-500', 'text-white')
+      if (!el.disabled) {
+        el.classList.add('bg-green-100')
+      }
     })
 
     // 새 선택
-    button.classList.add('selected')
+    button.classList.remove('bg-green-100')
+    button.classList.add('bg-blue-500', 'text-white')
     this.hiddenInputTarget.value = bedId
     this.selectedDisplayTarget.textContent = bedName
   }
@@ -953,322 +961,336 @@ export default class extends Controller {
     }, {})
   }
 
-  // 날짜 변경 시 재로드
-  dateChanged() {
-    this.checkInValue = document.querySelector('[name="booking[check_in_date]"]').value
-    this.checkOutValue = document.querySelector('[name="booking[check_out_date]"]').value
+  dateChanged(event) {
+    const field = event.target.name
+    if (field.includes('check_in')) {
+      this.checkInValue = event.target.value
+    } else {
+      this.checkOutValue = event.target.value
+    }
     this.loadAvailability()
   }
 
-  // 성별 변경 시 재로드
-  genderChanged() {
-    this.genderValue = document.querySelector('[name="booking[gender]"]:checked').value
+  genderChanged(event) {
+    this.genderValue = event.target.value
     this.loadAvailability()
   }
 }
 ```
 
-### 8.4 예약 생성/수정 폼
+### 완료 기준
+```bash
+bin/rails server
+# /bookings/calendar 접속 확인
+# /bookings/new 폼 동작 확인
+```
 
-```erb
-<!-- app/views/bookings/_form.html.erb -->
-<%= form_with model: @booking,
-              data: { controller: "booking-form" } do |f| %>
-
-  <div class="form-section">
-    <h3>게스트 정보</h3>
-
-    <div class="form-row">
-      <%= f.label :guest_name, "이름 *" %>
-      <%= f.text_field :guest_name, required: true %>
-    </div>
-
-    <div class="form-row">
-      <%= f.label :guest_surname, "성" %>
-      <%= f.text_field :guest_surname %>
-    </div>
-
-    <div class="form-row">
-      <%= f.label :guest_email, "이메일" %>
-      <%= f.email_field :guest_email %>
-    </div>
-
-    <div class="form-row">
-      <%= f.label :guest_phone, "연락처" %>
-      <%= f.tel_field :guest_phone %>
-    </div>
-
-    <div class="form-row">
-      <%= f.label :guest_country, "국가" %>
-      <%= f.select :guest_country, country_options, include_blank: "선택" %>
-    </div>
-
-    <div class="form-row">
-      <%= f.label :gender, "성별 *" %>
-      <div class="radio-group" data-action="change->bed-selector#genderChanged">
-        <%= f.radio_button :gender, "male" %> 남성
-        <%= f.radio_button :gender, "female" %> 여성
-      </div>
-    </div>
-  </div>
-
-  <div class="form-section">
-    <h3>예약 정보</h3>
-
-    <div class="form-row">
-      <%= f.label :check_in_date, "체크인 *" %>
-      <%= f.date_field :check_in_date, required: true,
-                       data: { action: "change->bed-selector#dateChanged" } %>
-    </div>
-
-    <div class="form-row">
-      <%= f.label :check_out_date, "체크아웃 *" %>
-      <%= f.date_field :check_out_date, required: true,
-                       data: { action: "change->bed-selector#dateChanged" } %>
-    </div>
-
-    <div class="form-row">
-      <%= f.label :arrival_hour, "도착 예정 시간" %>
-      <%= f.time_field :arrival_hour %>
-    </div>
-
-    <div class="form-row">
-      <%= f.label :platform, "예약 플랫폼 *" %>
-      <%= f.select :platform, Booking::PLATFORMS.map { |p| [platform_label(p), p] } %>
-    </div>
-  </div>
-
-  <div class="form-section">
-    <h3>침대 선택 *</h3>
-
-    <div data-controller="bed-selector"
-         data-bed-selector-check-in-value="<%= @booking.check_in_date %>"
-         data-bed-selector-check-out-value="<%= @booking.check_out_date %>"
-         data-bed-selector-gender-value="<%= @booking.gender %>"
-         data-bed-selector-exclude-booking-id-value="<%= @booking.id %>">
-
-      <%= f.hidden_field :bed_id, data: { bed_selector_target: "hiddenInput" } %>
-
-      <div class="selected-bed">
-        선택된 침대: <span data-bed-selector-target="selectedDisplay">
-          <%= @booking.bed&.display_name || '없음' %>
-        </span>
-      </div>
-
-      <div data-bed-selector-target="grid">
-        <!-- 동적으로 로드됨 -->
-      </div>
-    </div>
-  </div>
-
-  <div class="form-section">
-    <h3>가격 및 인원</h3>
-
-    <div class="form-row">
-      <%= f.label :total_price, "총 가격 (원)" %>
-      <%= f.number_field :total_price, min: 0, step: 1000 %>
-    </div>
-
-    <div class="form-row">
-      <%= f.label :occupancy_adults, "성인" %>
-      <%= f.number_field :occupancy_adults, min: 1, max: 10 %>
-    </div>
-
-    <div class="form-row">
-      <%= f.label :occupancy_children, "아동" %>
-      <%= f.number_field :occupancy_children, min: 0, max: 10 %>
-    </div>
-  </div>
-
-  <div class="form-section">
-    <h3>메모</h3>
-    <%= f.text_area :notes, rows: 4 %>
-  </div>
-
-  <div class="form-actions">
-    <%= f.submit @booking.new_record? ? "예약 생성" : "예약 수정" %>
-    <%= link_to "취소", bookings_path, class: "btn-secondary" %>
-  </div>
-<% end %>
+### Commit Message
+```
+feat: implement calendar view and booking form with bed selector
 ```
 
 ---
 
-## 9. 테스트 시나리오
+## Step 4.5: Tests
+**Branch**: `feat/phase-4-step-5-tests`
 
-### 9.1 예약 CRUD 테스트
+### 작업 내용
+- [ ] Booking 모델 테스트
+- [ ] BookingsController 테스트
+- [ ] 시스템 테스트
+
+### Booking 모델 테스트
 
 ```ruby
 # test/models/booking_test.rb
+require "test_helper"
 
-test "valid booking" do
-  booking = build_booking(
-    check_in_date: Date.tomorrow,
-    check_out_date: Date.tomorrow + 3,
-    bed: @bed
-  )
-  assert booking.valid?
-end
+class BookingTest < ActiveSupport::TestCase
+  setup do
+    @hotel = hotels(:roaming_tiger)
+    @room = rooms(:mixed_dorm)
+    @bed = beds(:bed_one)
+  end
 
-test "check_out must be after check_in" do
-  booking = build_booking(
-    check_in_date: Date.tomorrow,
-    check_out_date: Date.tomorrow  # 같은 날
-  )
-  assert_not booking.valid?
-  assert_includes booking.errors[:check_out_date], "체크아웃 날짜는 체크인 날짜 이후여야 합니다"
-end
+  test "valid booking" do
+    booking = Booking.new(
+      hotel: @hotel,
+      bed: @bed,
+      check_in_date: Date.tomorrow,
+      check_out_date: Date.tomorrow + 3,
+      guest_name: "홍길동",
+      gender: :male,
+      platform: 'direct'
+    )
+    assert booking.valid?
+  end
 
-test "prevents overlapping bookings on same bed" do
-  create_booking(
-    bed: @bed,
-    check_in_date: "2026-01-20",
-    check_out_date: "2026-01-25"
-  )
+  test "check_out must be after check_in" do
+    booking = Booking.new(
+      hotel: @hotel,
+      check_in_date: Date.tomorrow,
+      check_out_date: Date.tomorrow,
+      guest_name: "홍길동",
+      gender: :male,
+      platform: 'direct'
+    )
+    assert_not booking.valid?
+    assert_includes booking.errors[:check_out_date], "체크아웃 날짜는 체크인 날짜 이후여야 합니다"
+  end
 
-  # 겹치는 예약 시도
-  overlapping = build_booking(
-    bed: @bed,
-    check_in_date: "2026-01-23",  # 기존 예약 기간 내
-    check_out_date: "2026-01-28"
-  )
+  test "prevents overlapping bookings on same bed" do
+    Booking.create!(
+      hotel: @hotel,
+      bed: @bed,
+      check_in_date: Date.parse("2026-01-20"),
+      check_out_date: Date.parse("2026-01-25"),
+      guest_name: "기존 게스트",
+      gender: :male,
+      platform: 'direct'
+    )
 
-  assert_not overlapping.valid?
-  assert_includes overlapping.errors[:bed_id], "해당 침대는 선택한 기간에 이미 예약되어 있습니다"
-end
+    overlapping = Booking.new(
+      hotel: @hotel,
+      bed: @bed,
+      check_in_date: Date.parse("2026-01-23"),
+      check_out_date: Date.parse("2026-01-28"),
+      guest_name: "새 게스트",
+      gender: :male,
+      platform: 'direct'
+    )
 
-test "allows adjacent bookings" do
-  create_booking(
-    bed: @bed,
-    check_in_date: "2026-01-20",
-    check_out_date: "2026-01-25"
-  )
+    assert_not overlapping.valid?
+    assert_includes overlapping.errors[:bed_id], "해당 침대는 선택한 기간에 이미 예약되어 있습니다"
+  end
 
-  # 연속 예약 (check_out 날짜에 check_in)
-  adjacent = build_booking(
-    bed: @bed,
-    check_in_date: "2026-01-25",  # 기존 예약 check_out과 같은 날
-    check_out_date: "2026-01-28"
-  )
+  test "allows adjacent bookings" do
+    Booking.create!(
+      hotel: @hotel,
+      bed: @bed,
+      check_in_date: Date.parse("2026-01-20"),
+      check_out_date: Date.parse("2026-01-25"),
+      guest_name: "기존 게스트",
+      gender: :male,
+      platform: 'direct'
+    )
 
-  assert adjacent.valid?
-end
+    adjacent = Booking.new(
+      hotel: @hotel,
+      bed: @bed,
+      check_in_date: Date.parse("2026-01-25"),
+      check_out_date: Date.parse("2026-01-28"),
+      guest_name: "다음 게스트",
+      gender: :male,
+      platform: 'direct'
+    )
 
-test "gender must match room gender" do
-  female_room = create_room(gender: "female")
-  female_bed = female_room.beds.create!(name: "F1", score: 50)
+    assert adjacent.valid?
+  end
 
-  booking = build_booking(
-    bed: female_bed,
-    gender: "male"  # 여성 객실에 남성 예약
-  )
+  test "gender must match room gender for non-mixed rooms" do
+    female_room = Room.create!(hotel: @hotel, name: "Female Room", floor: 1, gender: :female, capacity: 4)
+    female_bed = Bed.create!(room: female_room, name: "F1", score: 50, position: "TL")
 
-  assert_not booking.valid?
-  assert_includes booking.errors[:bed_id], "게스트 성별과 객실 성별이 일치하지 않습니다"
-end
+    booking = Booking.new(
+      hotel: @hotel,
+      bed: female_bed,
+      check_in_date: Date.tomorrow,
+      check_out_date: Date.tomorrow + 2,
+      guest_name: "남성 게스트",
+      gender: :male,
+      platform: 'direct'
+    )
 
-test "mixed room accepts any gender" do
-  mixed_room = create_room(gender: "mixed")
-  mixed_bed = mixed_room.beds.create!(name: "M1", score: 50)
+    assert_not booking.valid?
+    assert_includes booking.errors[:bed_id], "게스트 성별과 객실 성별이 일치하지 않습니다"
+  end
 
-  male_booking = build_booking(bed: mixed_bed, gender: "male")
-  female_booking = build_booking(bed: mixed_bed, gender: "female")
+  test "mixed room accepts any gender" do
+    booking_male = Booking.new(
+      hotel: @hotel,
+      bed: @bed,
+      check_in_date: Date.tomorrow,
+      check_out_date: Date.tomorrow + 2,
+      guest_name: "남성 게스트",
+      gender: :male,
+      platform: 'direct'
+    )
+    assert booking_male.valid?
 
-  assert male_booking.valid?
-  assert female_booking.valid?
+    other_bed = Bed.create!(room: @room, name: "Test2", score: 50, position: "TR")
+    booking_female = Booking.new(
+      hotel: @hotel,
+      bed: other_bed,
+      check_in_date: Date.tomorrow,
+      check_out_date: Date.tomorrow + 2,
+      guest_name: "여성 게스트",
+      gender: :female,
+      platform: 'direct'
+    )
+    assert booking_female.valid?
+  end
+
+  test "calculates nights correctly" do
+    booking = Booking.new(
+      check_in_date: Date.parse("2026-01-20"),
+      check_out_date: Date.parse("2026-01-25")
+    )
+    assert_equal 5, booking.nights
+  end
+
+  test "calculates average nightly rate" do
+    booking = Booking.new(
+      check_in_date: Date.parse("2026-01-20"),
+      check_out_date: Date.parse("2026-01-25"),
+      total_price: 150000
+    )
+    assert_equal 30000, booking.average_nightly_rate
+  end
 end
 ```
 
-### 9.2 캘린더 테스트
+### BookingsController 테스트
 
 ```ruby
 # test/controllers/bookings_controller_test.rb
+require "test_helper"
 
-test "calendar returns correct structure" do
-  sign_in_as_admin
-  create_booking(check_in_date: Date.current, check_out_date: Date.current + 3)
+class BookingsControllerTest < ActionDispatch::IntegrationTest
+  setup do
+    @hotel = hotels(:roaming_tiger)
+    @user = users(:owner)
+    @bed = beds(:bed_one)
+    sign_in_as(@user, @hotel)
+  end
 
-  get calendar_bookings_path(format: :json)
+  test "should get index" do
+    get bookings_url
+    assert_response :success
+  end
 
-  assert_response :success
-  json = JSON.parse(response.body)
-  assert_includes json.keys, "floors"
-  assert_includes json.keys, "start_date"
-end
+  test "should get calendar" do
+    get calendar_bookings_url
+    assert_response :success
+  end
 
-test "calendar shows bookings in date range" do
-  sign_in_as_admin
-  in_range = create_booking(check_in_date: Date.current + 5, check_out_date: Date.current + 8)
-  out_of_range = create_booking(check_in_date: Date.current + 100, check_out_date: Date.current + 103)
+  test "should get calendar as json" do
+    get calendar_bookings_url(format: :json)
+    assert_response :success
+    json = JSON.parse(response.body)
+    assert_includes json.keys, "floors"
+    assert_includes json.keys, "start_date"
+  end
 
-  get calendar_bookings_path(start_date: Date.current, days: 30, format: :json)
+  test "should get new" do
+    get new_booking_url
+    assert_response :success
+  end
 
-  json = JSON.parse(response.body)
-  booking_ids = extract_booking_ids(json)
+  test "should create booking" do
+    assert_difference("Booking.count") do
+      post bookings_url, params: {
+        booking: {
+          bed_id: @bed.id,
+          check_in_date: Date.tomorrow,
+          check_out_date: Date.tomorrow + 3,
+          guest_name: "테스트 게스트",
+          gender: "male",
+          platform: "direct"
+        }
+      }
+    end
 
-  assert_includes booking_ids, in_range.id
-  assert_not_includes booking_ids, out_of_range.id
+    assert_redirected_to booking_url(Booking.last)
+  end
+
+  test "should not create invalid booking" do
+    assert_no_difference("Booking.count") do
+      post bookings_url, params: {
+        booking: {
+          check_in_date: Date.tomorrow,
+          check_out_date: Date.tomorrow,  # 같은 날
+          guest_name: "테스트 게스트",
+          gender: "male",
+          platform: "direct"
+        }
+      }
+    end
+
+    assert_response :unprocessable_entity
+  end
+
+  test "beds availability returns correct data" do
+    Booking.create!(
+      hotel: @hotel,
+      bed: @bed,
+      check_in_date: Date.parse("2026-01-20"),
+      check_out_date: Date.parse("2026-01-25"),
+      guest_name: "기존 게스트",
+      gender: :male,
+      platform: 'direct'
+    )
+
+    get beds_availability_url(check_in: "2026-01-22", check_out: "2026-01-24")
+    assert_response :success
+
+    json = JSON.parse(response.body)
+    unavailable_ids = json["unavailable_beds"].map { |b| b["id"] }
+    assert_includes unavailable_ids, @bed.id
+  end
+
+  private
+
+  def sign_in_as(user, hotel)
+    post sessions_path, params: { email: user.email }
+    # 실제 구현에 맞게 세션 설정
+  end
 end
 ```
 
-### 9.3 가용성 테스트
+### Fixtures
 
-```ruby
-test "availability endpoint returns correct beds" do
-  sign_in_as_admin
-  bed1 = create_bed(name: "A1")
-  bed2 = create_bed(name: "A2")
+```yaml
+# test/fixtures/bookings.yml
+existing_booking:
+  hotel: roaming_tiger
+  bed: bed_one
+  check_in_date: <%= Date.current + 10 %>
+  check_out_date: <%= Date.current + 13 %>
+  guest_name: "기존 게스트"
+  gender: 1
+  platform: "direct"
+  occupancy_adults: 1
+  occupancy_children: 0
+  currency: "KRW"
+```
 
-  create_booking(bed: bed1, check_in_date: "2026-01-20", check_out_date: "2026-01-25")
+### 완료 기준
+```bash
+bin/rails test
+# 0 failures, 0 errors
+```
 
-  get beds_availability_path(check_in: "2026-01-22", check_out: "2026-01-24")
-
-  json = JSON.parse(response.body)
-  available_ids = json["available_beds"].map { |b| b["id"] }
-  unavailable_ids = json["unavailable_beds"].map { |b| b["id"] }
-
-  assert_includes unavailable_ids, bed1.id
-  assert_includes available_ids, bed2.id
-end
+### Commit Message
+```
+test: add booking model and controller tests
 ```
 
 ---
 
-## 10. 에러 처리
+## Phase 4 완료 체크리스트
 
-| 에러 코드 | 상황 | HTTP Status | 메시지 |
-|----------|------|-------------|--------|
-| `INVALID_DATE_RANGE` | checkOut <= checkIn | 422 | "체크아웃 날짜는 체크인 날짜 이후여야 합니다" |
-| `MISSING_REQUIRED_FIELD` | 필수 필드 누락 | 422 | "{필드명}을(를) 입력해주세요" |
-| `BED_NOT_AVAILABLE` | 침대 점유됨 | 422 | "해당 침대는 선택한 기간에 이미 예약되어 있습니다" |
-| `GENDER_MISMATCH` | 성별 불일치 | 422 | "게스트 성별과 객실 성별이 일치하지 않습니다" |
-| `INVALID_PLATFORM` | 미지원 플랫폼 | 422 | "지원하지 않는 예약 플랫폼입니다" |
-
----
-
-## 11. 완료 조건 (Checklist)
-
-- [ ] bookings 테이블 마이그레이션 생성 및 적용
-- [ ] Booking 모델 구현 (validation, scope, 메서드)
-- [ ] BookingsController 구현
-- [ ] Beds::AvailabilityController 구현
-- [ ] 라우팅 설정
-- [ ] 예약 목록 뷰 구현
-- [ ] 30일 캘린더 그리드 구현
-- [ ] 예약 바 렌더링 (플랫폼별 색상)
-- [ ] 침대 그리드 선택기 구현 (Stimulus)
-- [ ] 예약 생성/수정 폼 구현
-- [ ] 미배정 예약 큐 구현
-- [ ] 예약 상세 뷰 구현
-- [ ] 직접 예약 CRUD 정상 동작 확인
-- [ ] 침대 가용성 검증 동작 확인
-- [ ] 성별 매칭 검증 동작 확인
-- [ ] 캘린더 네비게이션 동작 확인
-- [ ] 모든 테스트 케이스 통과
+| Step | 내용 | 상태 |
+|------|------|------|
+| 4.1 | Database Schema | ⬜ |
+| 4.2 | Models | ⬜ |
+| 4.3 | Controllers | ⬜ |
+| 4.4 | Views & Calendar | ⬜ |
+| 4.5 | Tests | ⬜ |
 
 ---
 
-## 12. 다음 Phase 연결
+## 다음 Phase 연결
 
 Phase 4 완료 후:
 - Phase 5에서 침대 교환, 예약 병합/분할, 자동 최적화 기능 추가
