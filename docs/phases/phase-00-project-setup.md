@@ -45,15 +45,15 @@ mv /tmp/tiger-uppercut-docs docs
 
 ### Rails 옵션 설명
 
-| 옵션                       | 설명                                        |
-| ------------------------ | ----------------------------------------- |
-| `--database=sqlite3`     | SQLite (개발 단순화, 프로덕션에서 PostgreSQL로 전환 가능) |
-| `--css=tailwind`         | Tailwind CSS                              |
-| `--javascript=importmap` | Import maps (번들러 없이 빠름)                   |
-| `--skip-jbuilder`        | JSON 빌더 불필요 (직접 render json 사용)           |
-| `--skip-action-mailbox`  | 메일 수신 기능 불필요                              |
-| `--skip-action-text`     | 리치 텍스트 에디터 불필요                            |
-| `--skip-active-storage`  | 파일 업로드는 나중에 필요시 추가                        |
+| 옵션 | 설명 |
+|------|------|
+| `--database=sqlite3` | SQLite (개발 단순화, 프로덕션에서 PostgreSQL로 전환 가능) |
+| `--css=tailwind` | Tailwind CSS |
+| `--javascript=importmap` | Import maps (번들러 없이 빠름) |
+| `--skip-jbuilder` | JSON 빌더 불필요 (직접 render json 사용) |
+| `--skip-action-mailbox` | 메일 수신 기능 불필요 |
+| `--skip-action-text` | 리치 텍스트 에디터 불필요 |
+| `--skip-active-storage` | 파일 업로드는 나중에 필요시 추가 |
 
 ### 완료 기준
 
